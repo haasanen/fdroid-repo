@@ -52,6 +52,10 @@ jobs:
         env:
           FDROID_STORE_PASS: ${{ secrets.REPO_STORE_PASS }}
           FDROID_KEY_PASS: ${{ secrets.REPO_KEY_PASS }}
+          # update_repo.py sends this as Authorization when present. Without it the
+          # releases API calls run unauthenticated and inherit the shared runner-IP
+          # rate limit: 403 rate-limit-exceeded flakes 2026-12-01 and 2026-12-04.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .venv/bin/python update_repo.py
 
       - name: Verify signed index (client contract)

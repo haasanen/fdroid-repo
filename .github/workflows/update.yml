@@ -7,11 +7,12 @@ name: Update F-Droid repo
 on:
   workflow_dispatch:
   schedule:
-    - cron: '30 4 * * 1'
+    - cron: '30 4 * * *'
 
 permissions:
   contents: read
   pages: write
+  actions: write
   id-token: write
 
 concurrency:
@@ -108,3 +109,58 @@ jobs:
         uses: actions/deploy-pages@v4.0.5
         env:
           GITHUB_SHA: ${{ steps.shaout.outputs.version }}
+
+      - name: Verify the LIVE index matches what we just built
+        if: always() && !cancelled()
+        run: |
+          # A deploy reports success while Pages can still serve the PREVIOUS
+          # build: 2026-10-28 the same-version collision (fixed by the unique
+          # build version above), and 2026-12-10 when 2.5.123 went through
+          # green incl. retry yet the live index served 2.5.122 for TWO DAYS —
+          # found by the owner's phone going stale, not by CI. The only
+          # assertion that matters is what the exact URL the F-Droid client
+          # fetches actually contains. Poll ~5 min; on mismatch fire ONE
+          # self re-dispatch (a fresh run with a fresh Pages build version is
+          # the known cure) and still exit red: silent staleness is banned,
+          # loud-and-self-healing is the contract.
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.request, zipfile, io
+          def pkgs(idx):
+              return " ".join(sorted(f"{p}:{v['versionCode']}"
+                                     for p, vs in idx["packages"].items() for v in vs))
+          expect = pkgs(json.load(open("repo/index-v1.json", encoding="utf-8")))
+          print("built:", expect, flush=True)
+          live = ""
+          for i in range(10):
+              if i:
+                  time.sleep(30)
+              try:
+                  req = urllib.request.Request(
+                      "https://haasanen.github.io/fdroid-repo/repo/index-v1.jar"
+                      "?cachebust=%d" % int(time.time()),
+                      headers={"user-agent": "repo-selfcheck"})
+                  data = urllib.request.urlopen(req, timeout=40).read()
+                  live = pkgs(json.loads(zipfile.ZipFile(io.BytesIO(data))
+                                         .read("index-v1.json")))
+              except Exception as e:
+                  print("poll", i, "err:", e, flush=True)
+                  continue
+              print("poll", i, "live:", live, flush=True)
+              if live == expect:
+                  sys.exit(0)
+          print("LIVE index STALE vs build — self-dispatching once, then failing")
+          try:
+              req = urllib.request.Request(
+                  "https://api.github.com/repos/haasanen/fdroid-repo/actions/"
+                  "workflows/update.yml/dispatches",
+                  data=json.dumps({"ref": "main"}).encode(),
+                  headers={"Authorization": "bearer " + os.environ["GITHUB_TOKEN"],
+                           "Accept": "application/vnd.github+json",
+                           "Content-Type": "application/json"},
+                  method="POST")
+              print("self-dispatch:", urllib.request.urlopen(req, timeout=30).status)
+          except Exception as e:
+              print("self-dispatch failed:", e)
+          sys.exit(1)
+          PY

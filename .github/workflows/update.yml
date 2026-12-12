@@ -72,14 +72,23 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5.0.0
 
+      - name: Unique Pages build version
+        id: shaout
+        run: echo "version=$(printf '%040x' "$GITHUB_RUN_ID")" >> "$GITHUB_OUTPUT"
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3.0.1
         with:
           path: pages-site
-
-      - name: Unique Pages build version
-        id: shaout
-        run: echo "version=$(printf '%040x' "$GITHUB_RUN_ID")" >> "$GITHUB_OUTPUT"
+        env:
+          # THE step that stamps the Pages build version: upload-pages-artifact
+          # puts GITHUB_SHA into the artifact's version property, and
+          # deploy-pages deploys THAT (both the 12-10 stale run and the 12-12
+          # cure run logged pages_build_version=57439b50... proving the
+          # overrides on the deploy steps below never reach it — the 10-28
+          # unique-version hardening has been inert since the v4.0.5 pin).
+          # The shaout step must therefore run BEFORE the upload.
+          GITHUB_SHA: ${{ steps.shaout.outputs.version }}
 
       - name: Deploy to GitHub Pages
         id: deploy
